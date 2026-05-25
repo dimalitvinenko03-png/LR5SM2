@@ -1,0 +1,193 @@
+from enum import Enum
+from dataclasses import dataclass
+from datetime import datetime
+from typing import List, Generator
+
+class DoctorSpecialty(Enum):
+    THERAPIST = "Терапевт"
+    STOMATOLOG = "Стоматолог"
+    SURGEON = "Хірург"
+
+@dataclass
+class PatientCard:
+    full_name: str
+    age: int
+    blood_group: str
+
+class Appointment:
+    def __init__(self, patient: PatientCard, specialty: DoctorSpecialty, time_str: str, base_price: float):
+        if patient.age <= 0 or patient.age > 120:
+            raise ValueError(f"Некоректний вік пацієнта: {patient.age}.")
+        if base_price < 0:
+            raise ValueError("Базова вартість не може бути від'ємною.")
+
+        self.patient = patient
+        self.specialty = specialty
+        self.time = datetime.strptime(time_str, "%H:%M")
+        self._price = base_price
+        self.status = "ОЧІКУЄ"
+
+    def __lt__(self, other: 'Appointment') -> bool:
+        return self.time < other.time
+
+    def __str__(self) -> str:
+        return f"[{self.time.strftime('%H:%M')}] {self.patient.full_name} ({self.specialty.value}) | {self._price} грн | Статус: {self.status}"
+
+class Consultation(Appointment):
+    def __init__(self, patient: PatientCard, specialty: DoctorSpecialty, time_str: str, base_price: float, reason: str):
+        super().__init__(patient, specialty, time_str, base_price)
+        self.reason = reason
+
+    def __str__(self) -> str:
+        return f"[Консультація] {super().__str__()} (Причина: {self.reason})"
+
+class Procedure(Appointment):
+    def __init__(self, patient: PatientCard, specialty: DoctorSpecialty, time_str: str, base_price: float, room: str):
+        super().__init__(patient, specialty, time_str, base_price)
+        self.room = room
+
+    def __str__(self) -> str:
+        return f"[Процедура] {super().__str__()} (Кабінет: {self.room})"
+
+
+class RevenueTracker:
+    def __init__(self):
+        self.total_revenue = 0.0
+        self.processed_count = 0
+
+    def __call__(self, appointment: Appointment) -> float:
+        self.processed_count += 1
+        final_price = appointment._price
+        
+        if appointment.patient.age < 18 or appointment.patient.age >= 65:
+            final_price *= 0.85  # 15% соціальна знижка для дітей та літніх людей
+            
+        self.total_revenue += final_price
+        return final_price
+
+
+class SpecialtyFilterIterator:
+    def __init__(self, appointments: List[Appointment], specialty: DoctorSpecialty):
+        self._appointments = appointments
+        self._specialty = specialty
+        self._index = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> Appointment:
+        while self._index < len(self._appointments):
+            current_apt = self._appointments[self._index]
+            self._index += 1
+            if current_apt.specialty == self._specialty:
+                return current_apt
+        raise StopIteration
+
+
+class ClinicRegistry:
+    def __init__(self):
+        self._appointments: List[Appointment] = []
+        self.revenue_tracker = RevenueTracker()
+
+    def add_appointment(self, apt: Appointment):
+        self._appointments.append(apt)
+        self._appointments.sort()  # Автоматичне сортування за часом завдяки __lt__
+
+    def filter_by_specialty(self, specialty: DoctorSpecialty) -> SpecialtyFilterIterator:
+        return SpecialtyFilterIterator(self._appointments, specialty)
+
+    def generate_schedule_pages(self, page_size: int) -> Generator[List[Appointment], None, None]:
+        for i in range(0, len(self._appointments), page_size):
+            yield self._appointments[i:i + page_size]
+
+
+def main():
+    registry = ClinicRegistry()
+    print("=== СИСТЕМА КОНТРОЛЮ РЕЄСТРУ ПРИВАТНОЇ КЛІНІКИ ===")
+
+    while True:
+        print("\n" + "-"*50)
+        name = input("ПІБ пацієнта (або введіть 'exit' для завершення вводу даних): ").strip()
+        if name.lower() == 'exit':
+            break
+        if not name:
+            print("❌ Помилка: ПІБ не може бути порожнім значенням.")
+            continue
+
+        try:
+            age = int(input("Вік пацієнта: "))
+            blood = input("Група крові та резус-фактор (напр. A+): ").strip()
+            time_str = input("Час прийому (Формат ГГ:ХХ): ").strip()
+            price = float(input("Базова вартість послуги (грн): "))
+
+            card = PatientCard(name, age, blood)
+
+            print("Оберіть спеціалізацію лікаря: 1 - Терапевт, 2 - Стоматолог, 3 - Хірург")
+            spec_choice = input("Ваш вибір: ").strip()
+            spec_map = {
+                "1": DoctorSpecialty.THERAPIST,
+                "2": DoctorSpecialty.STOMATOLOG,
+                "3": DoctorSpecialty.SURGEON
+            }
+            if spec_choice not in spec_map:
+                print("❌ Помилка: Невірний вибір спеціалізації.")
+                continue
+            specialty = spec_map[spec_choice]
+
+            print("Оберіть тип запису: 1 - Консультація, 2 - Медична процедура")
+            type_choice = input("Ваш вибір: ").strip()
+            
+            if type_choice == "1":
+                reason = input("Причина звернення / симптоми: ").strip()
+                record = Consultation(card, specialty, time_str, price, reason)
+            elif type_choice == "2":
+                room = input("Номер медичного кабінету: ").strip()
+                record = Procedure(card, specialty, time_str, price, room)
+            else:
+                print("❌ Помилка: Означений тип запису відсутній у системі.")
+                continue
+
+            registry.add_appointment(record)
+            print("✅ Запис успішно внесено до бази даних клініки!")
+
+        except ValueError as e:
+            print(f"❌ Помилка валідації введених даних: {e}")
+        except Exception as e:
+            print(f"❌ Непередбачувана критична помилка: {e}")
+
+    if not registry._appointments:
+        print("\nРеєстр порожній. Роботу програми завершено.")
+        return
+
+    print("\n\n" + "="*60)
+    print("=== ТЕСТУВАННЯ ТА ДЕМОНСТРАЦІЯ РОБОТИ КОМПОНЕНТІВ ЛР №5 ===")
+    print("="*60)
+
+    # Демонстрація роботи Функтора
+    print("\n--- 1. РОБОТА ОБ'ЄКТА-ФУНКТОРА (Калькулятор фінансів зі станом) ---")
+    for app in registry._appointments:
+        calculated_cost = registry.revenue_tracker(app)
+        print(f"Пацієнт: {app.patient.full_name} | Базова ціна: {app._price} грн -> Фінальна до сплати: {calculated_cost:.2f} грн")
+    
+    print(f"\n[Поточний стан Функтора] Кількість оброблених транзакцій: {registry.revenue_tracker.processed_count}")
+    print(f"[Поточний стан Функтора] Загальна накопичена виручка: {registry.revenue_tracker.total_revenue:.2f} грн")
+
+    # Демонстрація роботи Кастомного Ітератора
+    print("\n--- 2. РОБОТА КАСТОМНОГО ІТЕРАТОРА (Фільтрація: тільки записи до Терапевта) ---")
+    therapist_iterator = registry.filter_by_specialty(DoctorSpecialty.THERAPIST)
+    has_items = False
+    for app in therapist_iterator:
+        print(app)
+        has_items = True
+    if not has_items:
+        print("Записи до лікарів-терапевтів у базі даних відсутні.")
+
+    # Демонстрація роботи Генератора
+    print("\n--- 3. РОБОТА ЛІНИВОГО ГЕНЕРАТОРА (Посторінкова пагінація розкладу по 2 записи) ---")
+    for page_num, page_content in enumerate(registry.generate_schedule_pages(2), 1):
+        print(f"Сторінка розкладу №{page_num}:")
+        for app in page_content:
+            print(f"  -> {app}")
+
+if __name__ == "__main__":
+    main()
